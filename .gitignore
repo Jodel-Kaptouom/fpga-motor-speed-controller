@@ -1,0 +1,21 @@
+# Quartus temporaire
+db/
+incremental_db/
+*.rpt
+*.summary
+*.smsg
+*.jdi
+*.pin
+*.pof
+*.sof
+*.qws
+*.bak
+*.flock
+
+# GHDL
+*.cf
+*.o
+e~*.lst
+
+# GTKWave
+*.vcd

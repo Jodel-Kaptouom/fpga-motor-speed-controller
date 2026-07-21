@@ -1,3 +1,6 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
 entity pwm_generator is
     generic (
         CLK_FREQ    : integer := 50_000_000;  -- 50 MHz

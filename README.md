@@ -1,95 +1,143 @@
-# FPGA Motor Speed Controller
+# fpga-motor-speed-controller
 
-A digital motor speed controller implemented in VHDL, targeting Intel Cyclone V FPGAs.  
-Simulated using Questa-Intel FPGA Starter Edition (Quartus Prime Lite 23.1.1).
+FPGA-basierter digitaler Motordrehzahlregler in VHDL, ausgelegt für die Intel-Cyclone-V-Architektur. Das Projekt zeigt einen PWM-Generator und einen digitalen PI-Drehzahlregler in einer geschlossenen Regelkreisarchitektur — direkt inspiriert vom SD4x-Plattformansatz moderner industrieller Frequenzumrichter.
 
-This project demonstrates FPGA-based drive control concepts relevant to industrial  
-frequency converter architectures (e.g. SD4x-style platforms as used in high-speed  
-motor drive applications).
+Reines Simulationsprojekt (keine physische Hardware erforderlich). Entwickelt mit GHDL 6.0.0 und GTKWave 3.3.127.
 
 ---
 
-## Architecture
+## Architektur
 
 ```
-         duty_cycle (0–100%)
-               │
-               ▼
-┌──────────────────────────┐        ┌──────────────────────────┐
-│      pi_controller       │──────▶│      pwm_generator       │──▶ pwm_out
-│  (digital speed control) │        │  (PWM signal generator)  │
-└──────────────────────────┘        └──────────────────────────┘
-         ▲
-    speed_error
-  (setpoint − feedback)
+Sollwert ──► [Σ] ──► [ PI-Regler ] ──► [ PWM-Generator ] ──► Motor
+              ▲                                                   │
+              └──────────────── Drehzahlrückführung (Tachometer) ┘
+                                (im FPGA : Cyclone V)
 ```
 
-The top-level module connects a digital PI controller to a PWM generator.  
-The PI controller computes the duty cycle from the speed error (setpoint − feedback).  
-The PWM generator converts that duty cycle into a pulse-width modulated output signal  
-suitable for driving a motor inverter stage.
-
----
-
-## Modules
-
-| File | Description | Status |
+| Modul | Datei | Beschreibung |
 |---|---|---|
-| `rtl/pwm_generator.vhd` | Parametric PWM generator (frequency + duty cycle) | ✅ Done |
-| `rtl/pi_controller.vhd` | Fixed-point digital PI speed controller | 🔄 In progress |
-| `rtl/top_level.vhd` | Top-level integration of PI + PWM | ⏳ Planned |
-| `sim/tb_pwm_generator.vhd` | Testbench for PWM generator | ⏳ Planned |
-| `sim/tb_pi_controller.vhd` | Testbench for PI controller | ⏳ Planned |
-| `sim/tb_top_level.vhd` | Full system testbench | ⏳ Planned |
+| PWM-Generator | `rtl/pwm_generator.vhd` | Erzeugt ein 20-kHz-PWM-Signal mit variablem Tastverhältnis (0–100 %) bei 50-MHz-Takt |
+| PI-Regler | `rtl/pi_controller.vhd` | Digitaler PI-Regler im geschlossenen Regelkreis (in Arbeit) |
+| Top Level | `rtl/top_level.vhd` | Integration beider Module (in Arbeit) |
 
 ---
 
-## PWM Generator — `rtl/pwm_generator.vhd`
+## PWM-Generator
 
-Generates a PWM signal at a configurable frequency and duty cycle.
+### Generics
 
-### Parameters
-
-| Generic | Default | Description |
+| Generic | Standardwert | Beschreibung |
 |---|---|---|
-| `CLK_FREQ` | 50 000 000 | System clock frequency in Hz |
-| `PWM_FREQ` | 20 000 | PWM output frequency in Hz |
+| `CLK_FREQ` | 50 000 000 | Taktfrequenz in Hz |
+| `PWM_FREQ` | 20 000 | PWM-Frequenz in Hz |
 
-### Timing example (default values)
+### Schnittstelle
+
+```vhdl
+entity pwm_generator is
+    generic (
+        CLK_FREQ   : integer := 50_000_000;
+        PWM_FREQ   : integer := 20_000
+    );
+    port (
+        clk        : in  std_logic;
+        rst        : in  std_logic;
+        duty_cycle : in  integer range 0 to 100;
+        pwm_out    : out std_logic
+    );
+end entity pwm_generator;
+```
+
+### Funktionsprinzip
+
+Der 50-MHz-Takt wird so geteilt, dass eine PWM-Periode 2 500 Taktzyklen umfasst (= 50 µs bei 20 kHz). Ein zyklischer Zähler vergleicht seinen Wert mit dem aus `duty_cycle` berechneten Schwellenwert:
 
 ```
-CLK_FREQ = 50 MHz  →  clock period = 20 ns
-PWM_FREQ = 20 kHz  →  PWM period   = 50 µs = 2500 clock cycles
+COUNTER_MAX = CLK_FREQ / PWM_FREQ - 1 = 2499
 
-duty_cycle = 75%   →  HIGH for 1875 cycles (37.5 µs)
-                       LOW  for  625 cycles (12.5 µs)
+Schwellenwert = (duty_cycle × COUNTER_MAX) / 100
+
+pwm_out = '1'  wenn Zähler < Schwellenwert
+pwm_out = '0'  sonst
 ```
 
-### Ports
+Die Grenzfälle duty_cycle = 0 und duty_cycle = 100 werden explizit behandelt, um ein konstantes Signal ohne Einzel-Takt-Glitch zu garantieren.
 
-| Port | Direction | Type | Description |
+---
+
+## Simulationsergebnisse
+
+Simulation mit GHDL über 1 ms durchgeführt. Vier Testfälle validiert:
+
+| Fall | duty_cycle | Erwartetes Verhalten | Ergebnis |
 |---|---|---|---|
-| `clk` | in | std_logic | System clock |
-| `rst` | in | std_logic | Asynchronous active-high reset |
-| `duty_cycle` | in | integer 0–100 | Duty cycle in percent |
-| `pwm_out` | out | std_logic | PWM output signal |
+| 1 | 0 % | pwm_out dauerhaft '0' | ✅ |
+| 2 | 50 % | gleiche '1'/'0'-Impulse | ✅ |
+| 3 | 75 % | '1' während 75 % der Periode | ✅ |
+| 4 | 100 % | pwm_out dauerhaft '1' | ✅ |
+
+**GTKWave-Signalverlauf — Tastverhältnis 50 %, 75 %, 100 % (300 µs → 700 µs):**
+
+![PWM-Simulation](doc/pwm_simulation.png)
 
 ---
 
-## Development Environment
+## Simulation ausführen
 
-| Tool | Version |
-|---|---|
-| Intel Quartus Prime Lite | 23.1.1 |
-| Questa-Intel FPGA Starter Edition | 23.1.1 |
-| Target device family | Intel Cyclone V |
+### Voraussetzungen
+- [GHDL 6.0.0](https://github.com/ghdl/ghdl/releases) (mcode, Windows/Linux)
+- [GTKWave 3.3.127](https://sourceforge.net/projects/gtkwave/)
 
-No physical FPGA board is required — all validation is performed through HDL simulation.
+### Befehle
+
+```bash
+# 1. Quelldateien analysieren
+ghdl -a rtl/pwm_generator.vhd
+ghdl -a sim/tb_pwm_generator.vhd
+
+# 2. Testbench elaborieren
+ghdl -e tb_pwm_generator
+
+# 3. Simulation starten und VCD erzeugen
+ghdl -r tb_pwm_generator --vcd=sim/pwm_waves.vcd --stop-time=1ms
+
+# 4. Signalverläufe anzeigen
+gtkwave sim/pwm_waves.vcd
+```
 
 ---
 
-## Author
+## Projektstruktur
 
-Jodel Baurel Kaptouom Fotso  
-M.Eng. Elektrotechnik und Informationstechnik — HAWK Göttingen  
+```
+fpga-motor-speed-controller/
+├── rtl/
+│   ├── pwm_generator.vhd       ✅ validiert
+│   ├── pi_controller.vhd       🔧 in Arbeit
+│   └── top_level.vhd           🔧 in Arbeit
+├── sim/
+│   ├── tb_pwm_generator.vhd    ✅ validiert
+│   ├── pwm_waves.vcd
+│   └── tb_pi_controller.vhd    🔧 in Arbeit
+├── doc/
+│   ├── architecture.svg
+│   └── pwm_simulation.png
+└── README.md
+```
+
+---
+
+## Hintergrund und Motivation
+
+Dieses Projekt wurde als persönliches Übungsprojekt entwickelt, um VHDL-Entwurf im Kontext der Leistungselektronik zu vertiefen, insbesondere die Erzeugung hochfrequenter PWM-Signale und die digitale Drehzahlregelung, die das Herzstück moderner industrieller Frequenzumrichter bilden (SD4x-Architektur).
+
+Es ergänzt eine praktische FPGA-Entwicklungserfahrung auf dem Cyclone V (Quartus Prime, Avalon-MM-Bus, Riviera-PRO), die im Rahmen einer Werkstudententätigkeit bei Kappa Optronics erworben wurde.
+
+---
+
+## Autor
+
+**Baurel Kaptouom**  
+M.Eng. Elektrotechnik und Informationstechnik, HAWK Göttingen  
 [github.com/Jodel-Kaptouom](https://github.com/Jodel-Kaptouom)
