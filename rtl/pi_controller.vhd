@@ -3,8 +3,8 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 entity pi_controller is
     generic (
-        KP          : integer := 10;
-        KI          : integer := 1;
+        KP          : integer := 1;
+        KI          : integer := 0;
         OUT_MAX     : integer := 100;
         OUT_MIN     : integer := 0
     );
